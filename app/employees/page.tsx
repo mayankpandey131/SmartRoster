@@ -38,6 +38,7 @@ type EmployeeForm = {
   phone: string;
   podId: string;
   status: "ACTIVE" | "INACTIVE";
+  clerkUserId: string;
 };
 
 const emptyForm: EmployeeForm = {
@@ -47,6 +48,7 @@ const emptyForm: EmployeeForm = {
   phone: "",
   podId: "",
   status: "ACTIVE",
+  clerkUserId: "",
 };
 
 export default function EmployeesPage() {
@@ -136,6 +138,7 @@ export default function EmployeesPage() {
       phone: employee.phone || "",
       podId: employee.podId || "",
       status: employee.status,
+      clerkUserId: employee.clerkUserId || "",
     });
 
     setMessage("");
@@ -163,6 +166,7 @@ export default function EmployeesPage() {
         ...form,
         podId: form.podId || null,
         phone: form.phone.trim() || null,
+        clerkUserId: form.clerkUserId.trim() || null,
       };
 
       const response = await fetch(url, {
@@ -542,6 +546,24 @@ export default function EmployeesPage() {
                     <option value="INACTIVE">Inactive</option>
                   </select>
                 </div>
+
+                {editingId && (
+                  <div className="sm:col-span-2">
+                    <label className="mb-2 block text-sm font-medium">
+                      Clerk User ID
+                    </label>
+                    <input
+                      name="clerkUserId"
+                      value={form.clerkUserId}
+                      onChange={handleInputChange}
+                      placeholder="Enter Clerk User ID"
+                      className="w-full rounded-lg border border-slate-300 p-3"
+                    />
+                    <p className="mt-1 text-xs text-slate-500">
+                      Link an existing Clerk account to this employee. Leave blank to unlink the account.
+                    </p>
+                  </div>
+                )}
 
               </div>
 
