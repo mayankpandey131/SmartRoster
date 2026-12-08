@@ -1,0 +1,289 @@
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  INACTIVE
+}
+enum InvitationStatus {
+  NOT_INVITED
+  PENDING
+  ACCEPTED
+  LINKED
+  FAILED
+}
+
+model Pod {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  description String?
+
+  employees   Employee[]
+
+  podLeadId   String?    @unique
+  podLead     Employee?  @relation("PodLead", fields: [podLeadId], references: [id], onDelete: SetNull)
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Employee {
+  id           String         @id @default(cuid())
+  employeeCode String         @unique
+  fullName     String
+  email        String         @unique
+  clerkUserId String? @unique
+invitationStatus      InvitationStatus @default(NOT_INVITED)
+clerkInvitationId     String?          @unique
+invitedAt             DateTime?
+invitationAcceptedAt  DateTime?
+
+  phone        String?
+  status       EmployeeStatus @default(ACTIVE)
+
+  podId        String?
+  pod          Pod?           @relation(fields: [podId], references: [id], onDelete: SetNull)
+  leadingPod Pod? @relation("PodLead")
+
+   assignments  Assignment[]
+   leaveRequests LeaveRequest[]
+   rosterAssignments RosterAssignment[]
+   weeklyOffs   WeeklyOff[]
+availabilities EmployeeAvailability[]
+
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+}
+
+
+model Brand {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+
+ assignments Assignment[]
+ operatingRules OperatingRule[]
+ rosterAssignments RosterAssignment[]
+
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Process {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+
+   assignments Assignment[]
+   operatingRules OperatingRule[]
+   rosterAssignments RosterAssignment[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Assignment {
+  id         String   @id @default(cuid())
+
+  employeeId String
+  brandId    String
+  processId  String
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  brand      Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  process    Process  @relation(fields: [processId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([employeeId, brandId, processId])
+  @@index([employeeId])
+  @@index([brandId])
+  @@index([processId])
+}
+
+enum LeaveType {
+  PLANNED
+  SICK
+  COMP_OFF
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model LeaveRequest {
+  id          String      @id @default(cuid())
+
+  employeeId String
+  employee   Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  leaveType  LeaveType
+  startDate  DateTime    @db.Date
+  endDate    DateTime    @db.Date
+
+  reason     String?
+  status     LeaveStatus @default(PENDING)
+
+  adminNote  String?
+  reviewedAt DateTime?
+
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([employeeId])
+  @@index([status])
+  @@index([startDate, endDate])
+}
+
+
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+// Recurring weekly off for employees
+model WeeklyOff {
+  id         String     @id @default(cuid())
+  employeeId String
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  dayOfWeek  DayOfWeek
+
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@unique([employeeId, dayOfWeek])
+  @@index([dayOfWeek])
+}
+
+// Company-wide holidays
+model Holiday {
+  id          String   @id @default(cuid())
+  name        String
+  date        DateTime @unique @db.Date
+  description String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Date-specific employee availability
+model EmployeeAvailability {
+  id         String             @id @default(cuid())
+  employeeId String
+  employee   Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  date       DateTime           @db.Date
+  status     AvailabilityStatus
+  reason     String?
+
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([date])
+}
+
+// Operating rules for each brand-process combination
+model OperatingRule {
+  id                   String   @id @default(cuid())
+
+  brandId              String
+  processId            String
+
+  brand                Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  process              Process  @relation(fields: [processId], references: [id], onDelete: Cascade)
+
+  dayOfWeek            DayOfWeek
+  isOperating          Boolean  @default(true)
+  minimumStaff         Int      @default(1)
+  operatesOnHolidays   Boolean  @default(false)
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([brandId, processId, dayOfWeek])
+  @@index([brandId])
+  @@index([processId])
+}
+
+enum RosterStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Roster {
+  id            String       @id @default(cuid())
+
+  month         Int
+  year          Int
+  status        RosterStatus @default(DRAFT)
+
+  // Fixed shift configuration
+  shiftStart    String       @default("09:00")
+  shiftEnd      String       @default("18:00")
+  breakMinutes  Int          @default(60)
+
+  generatedAt   DateTime?
+  publishedAt   DateTime?
+
+  assignments   RosterAssignment[]
+
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([month, year])
+  @@index([year, month])
+}
+
+model RosterAssignment {
+  id          String   @id @default(cuid())
+
+  rosterId    String
+  employeeId  String
+  brandId     String
+  processId   String
+
+  date        DateTime @db.Date
+
+  // True when an admin manually changes the generated roster
+  isManual    Boolean  @default(false)
+
+  notes       String?
+
+  roster      Roster   @relation(fields: [rosterId], references: [id], onDelete: Cascade)
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  brand       Brand    @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  process     Process  @relation(fields: [processId], references: [id], onDelete: Restrict)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // One employee can have only one assignment per day in a roster
+  @@unique([rosterId, employeeId, date])
+
+  @@index([rosterId, date])
+  @@index([employeeId, date])
+  @@index([brandId, processId, date])
+}
