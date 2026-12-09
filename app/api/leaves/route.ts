@@ -1,10 +1,9 @@
 
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserContext } from "@/lib/authorization";
 
-// GET: Fetch leave requests according to user role
+// GET: Fetch leave requests and roster conflicts according to role
 export async function GET() {
   try {
     const context = await getCurrentUserContext();
@@ -22,10 +21,8 @@ export async function GET() {
     let whereCondition = {};
 
     if (context.role === "ADMIN") {
-      // Admin can view all leave requests
       whereCondition = {};
     } else if (context.role === "POD_LEAD") {
-      // Pod Lead can view leaves of their own pod
       if (!context.pod) {
         return NextResponse.json(
           { success: false, message: "No pod assigned to this Pod Lead." },
@@ -34,12 +31,18 @@ export async function GET() {
       }
 
       whereCondition = {
-        employee: {
-          podId: context.pod.id,
-        },
+        OR: [
+          {
+            employee: {
+              podId: context.pod.id,
+            },
+          },
+          {
+            employeeId: context.employee!.id,
+          },
+        ],
       };
     } else {
-      // Employee can view only their own leaves
       whereCondition = {
         employeeId: context.employee!.id,
       };
@@ -67,15 +70,87 @@ export async function GET() {
       },
     });
 
+    // Find roster conflicts for every approved leave.
+    const data = await Promise.all(
+      leaves.map(async (leave) => {
+        let rosterConflicts: Array<{
+          id: string;
+          date: Date;
+          rosterId: string;
+          rosterStatus: "DRAFT" | "PUBLISHED";
+          month: number;
+          year: number;
+          brand: { id: string; name: string };
+          process: { id: string; name: string };
+        }> = [];
+
+        if (leave.status === "APPROVED") {
+          const assignments = await prisma.rosterAssignment.findMany({
+            where: {
+              employeeId: leave.employeeId,
+              date: {
+                gte: leave.startDate,
+                lte: leave.endDate,
+              },
+            },
+            include: {
+              roster: {
+                select: {
+                  id: true,
+                  month: true,
+                  year: true,
+                  status: true,
+                },
+              },
+              brand: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+              process: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+            orderBy: {
+              date: "asc",
+            },
+          });
+
+          rosterConflicts = assignments.map((assignment) => ({
+            id: assignment.id,
+            date: assignment.date,
+            rosterId: assignment.rosterId,
+            rosterStatus: assignment.roster.status,
+            month: assignment.roster.month,
+            year: assignment.roster.year,
+            brand: assignment.brand,
+            process: assignment.process,
+          }));
+        }
+
+        return {
+          ...leave,
+          rosterConflicts,
+        };
+      })
+    );
+
     return NextResponse.json({
       success: true,
-      data: leaves,
+      data,
     });
   } catch (error) {
     console.error("Fetch leaves error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Failed to fetch leaves" },
+      {
+        success: false,
+        message: "Failed to fetch leaves",
+      },
       { status: 500 }
     );
   }
@@ -165,7 +240,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Prevent overlapping pending or approved leaves
+    // Prevent overlapping pending or approved leaves.
     const overlappingLeave = await prisma.leaveRequest.findFirst({
       where: {
         employeeId,
@@ -224,29 +299,25 @@ export async function POST(request: Request) {
     console.error("Create leave error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Failed to create leave request" },
+      {
+        success: false,
+        message: "Failed to create leave request",
+      },
       { status: 500 }
     );
   }
 }
 
-// PUT: Approve or reject leave (Admin or relevant Pod Lead)
+// PUT: Only Admin can approve or reject leave
 export async function PUT(request: Request) {
   try {
     const context = await getCurrentUserContext();
 
-    if (!context) {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized" },
-        { status: 403 }
-      );
-    }
-
-    if (context.role === "EMPLOYEE") {
+    if (!context || context.role !== "ADMIN") {
       return NextResponse.json(
         {
           success: false,
-          message: "Employees cannot approve or reject leave requests.",
+          message: "Forbidden. Only Admin can approve or reject leave requests.",
         },
         { status: 403 }
       );
@@ -260,7 +331,10 @@ export async function PUT(request: Request) {
       !["APPROVED", "REJECTED"].includes(status)
     ) {
       return NextResponse.json(
-        { success: false, message: "Valid ID and status are required" },
+        {
+          success: false,
+          message: "Valid ID and status are required",
+        },
         { status: 400 }
       );
     }
@@ -271,7 +345,8 @@ export async function PUT(request: Request) {
         employee: {
           select: {
             id: true,
-            podId: true,
+            fullName: true,
+            employeeCode: true,
           },
         },
       },
@@ -284,42 +359,6 @@ export async function PUT(request: Request) {
       );
     }
 
-    // A user must not approve or reject their own leave.
-    const { userId } = await auth();
-
-    const linkedEmployee = userId
-      ? await prisma.employee.findUnique({
-          where: { clerkUserId: userId },
-          select: { id: true },
-        })
-      : null;
-
-    if (linkedEmployee?.id === existingLeave.employeeId) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "You cannot approve or reject your own leave request.",
-        },
-        { status: 403 }
-      );
-    }
-
-    // Pod Lead can review only their own pod's leave requests
-    if (context.role === "POD_LEAD") {
-      if (
-        !context.pod ||
-        existingLeave.employee.podId !== context.pod.id
-      ) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "You can review leave requests only from your own pod.",
-          },
-          { status: 403 }
-        );
-      }
-    }
-
     if (existingLeave.status !== "PENDING") {
       return NextResponse.json(
         {
@@ -330,6 +369,7 @@ export async function PUT(request: Request) {
       );
     }
 
+    // Approve or reject the leave request.
     const updatedLeave = await prisma.leaveRequest.update({
       where: { id },
       data: {
@@ -342,16 +382,87 @@ export async function PUT(request: Request) {
       },
     });
 
+    // Find existing roster assignments within approved leave dates.
+    let conflicts: Array<{
+      id: string;
+      date: Date;
+      rosterId: string;
+      rosterStatus: "DRAFT" | "PUBLISHED";
+      month: number;
+      year: number;
+      brand: { id: string; name: string };
+      process: { id: string; name: string };
+    }> = [];
+
+    if (status === "APPROVED") {
+      const assignments = await prisma.rosterAssignment.findMany({
+        where: {
+          employeeId: existingLeave.employeeId,
+          date: {
+            gte: existingLeave.startDate,
+            lte: existingLeave.endDate,
+          },
+        },
+        include: {
+          roster: {
+            select: {
+              id: true,
+              month: true,
+              year: true,
+              status: true,
+            },
+          },
+          brand: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          process: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
+        orderBy: {
+          date: "asc",
+        },
+      });
+
+      conflicts = assignments.map((assignment) => ({
+        id: assignment.id,
+        date: assignment.date,
+        rosterId: assignment.rosterId,
+        rosterStatus: assignment.roster.status,
+        month: assignment.roster.month,
+        year: assignment.roster.year,
+        brand: assignment.brand,
+        process: assignment.process,
+      }));
+    }
+
     return NextResponse.json({
       success: true,
-      message: `Leave request ${status.toLowerCase()} successfully`,
+      message:
+        status === "APPROVED"
+          ? conflicts.length > 0
+            ? "Leave approved successfully. Roster conflicts detected."
+            : "Leave approved successfully. No roster conflicts found."
+          : "Leave rejected successfully.",
       data: updatedLeave,
+      hasRosterConflicts: conflicts.length > 0,
+      conflictCount: conflicts.length,
+      conflicts,
     });
   } catch (error) {
     console.error("Review leave error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Unable to review leave request" },
+      {
+        success: false,
+        message: "Unable to review leave request",
+      },
       { status: 500 }
     );
   }
@@ -364,7 +475,10 @@ export async function DELETE(request: Request) {
 
     if (!context || context.role !== "ADMIN") {
       return NextResponse.json(
-        { success: false, message: "Forbidden. Admin access required." },
+        {
+          success: false,
+          message: "Forbidden. Admin access required.",
+        },
         { status: 403 }
       );
     }
@@ -403,7 +517,10 @@ export async function DELETE(request: Request) {
     console.error("Delete leave error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Unable to delete leave request" },
+      {
+        success: false,
+        message: "Unable to delete leave request",
+      },
       { status: 500 }
     );
   }
