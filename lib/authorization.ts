@@ -17,21 +17,41 @@ export async function getCurrentUserRole(): Promise<{
 
   if (!user) return null;
 
-  const clerkRole = user.publicMetadata?.role;
+  // Admin role will continue to come from Clerk
+  if (user.publicMetadata?.role === "admin") {
+    return {
+      userId,
+      role: "ADMIN",
+    };
+  }
 
-  let role: UserRole;
+  // Employee role is determined from the database
+  const employee = await prisma.employee.findUnique({
+    where: {
+      clerkUserId: userId,
+    },
+    include: {
+      leadingPod: true,
+    },
+  });
 
-  if (clerkRole === "admin") {
-    role = "ADMIN";
-  } else if (clerkRole === "pod_lead") {
-    role = "POD_LEAD";
-  } else if (clerkRole === "employee") {
-    role = "EMPLOYEE";
-  } else {
+  if (!employee || employee.status !== "ACTIVE") {
     return null;
   }
 
-  return { userId, role };
+  // If employee is assigned as a Pod Lead, role is POD_LEAD
+  if (employee.leadingPod) {
+    return {
+      userId,
+      role: "POD_LEAD",
+    };
+  }
+
+  // Otherwise, normal Employee
+  return {
+    userId,
+    role: "EMPLOYEE",
+  };
 }
 
 // Get logged-in user's Employee record
@@ -68,7 +88,6 @@ export async function getCurrentUserContext() {
     };
   }
 
-  // Employee and Pod Lead must be linked to an Employee record
   const employee = await prisma.employee.findUnique({
     where: {
       clerkUserId: user.userId,
@@ -80,11 +99,6 @@ export async function getCurrentUserContext() {
   });
 
   if (!employee || employee.status !== "ACTIVE") {
-    return null;
-  }
-
-  // Pod Lead must have an assigned Pod
-  if (user.role === "POD_LEAD" && !employee.leadingPod) {
     return null;
   }
 

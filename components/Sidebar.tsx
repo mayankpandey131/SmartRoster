@@ -1,7 +1,8 @@
 
 "use client";
 
-import { UserButton, useClerk, useUser } from "@clerk/nextjs";
+import { useEffect, useState } from "react";
+import { UserButton, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -37,10 +38,70 @@ const menuItems: Record<
   ],
 };
 
+const roleLabels: Record<UserRole, string> = {
+  admin: "Administrator",
+  pod_lead: "Pod Lead",
+  employee: "Employee",
+};
+
 export default function Sidebar() {
   const pathname = usePathname();
   const { signOut } = useClerk();
-  const { user, isLoaded } = useUser();
+
+  const [role, setRole] = useState<UserRole | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Fetch role from database through our API
+  useEffect(() => {
+    let isMounted = true;
+
+    async function fetchRole() {
+      try {
+        setIsLoading(true);
+
+        const response = await fetch("/api/me/role", {
+          method: "GET",
+          cache: "no-store",
+          credentials: "include",
+        });
+
+        if (!response.ok) {
+          if (isMounted) setRole(null);
+          return;
+        }
+
+        const result = await response.json();
+
+        if (isMounted && result.success) {
+          setRole(result.role as UserRole);
+        }
+      } catch (error) {
+        console.error("Sidebar role fetch error:", error);
+
+        if (isMounted) {
+          setRole(null);
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    // No need to fetch on authentication pages
+    if (
+      pathname.startsWith("/sign-in") ||
+      pathname.startsWith("/sign-up")
+    ) {
+      setIsLoading(false);
+    } else {
+      fetchRole();
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [pathname]);
 
   // Hide sidebar on authentication pages
   if (
@@ -50,22 +111,7 @@ export default function Sidebar() {
     return null;
   }
 
-  // Wait until Clerk loads the user
-  if (!isLoaded) {
-    return null;
-  }
-
-  // Read role from Clerk public metadata
-  const role = user?.publicMetadata?.role as UserRole | undefined;
-
-  // Show only menu items allowed for this role
   const items = role ? menuItems[role] ?? [] : [];
-
-  const roleLabels: Record<UserRole, string> = {
-    admin: "Administrator",
-    pod_lead: "Pod Lead",
-    employee: "Employee",
-  };
 
   const handleSignOut = async () => {
     await signOut({
@@ -87,28 +133,29 @@ export default function Sidebar() {
 
       {/* Navigation Menu */}
       <nav className="flex-1 space-y-2">
-        {items.map((item) => {
-          const active =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname === item.href ||
-                pathname.startsWith(`${item.href}/`);
+        {!isLoading &&
+          items.map((item) => {
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname === item.href ||
+                  pathname.startsWith(`${item.href}/`);
 
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={active ? "page" : undefined}
-              className={`block rounded-lg px-4 py-3 text-sm font-medium transition ${
-                active
-                  ? "bg-blue-600 text-white"
-                  : "text-slate-300 hover:bg-slate-800 hover:text-white"
-              }`}
-            >
-              {item.name}
-            </Link>
-          );
-        })}
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={`block rounded-lg px-4 py-3 text-sm font-medium transition ${
+                  active
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}
+              >
+                {item.name}
+              </Link>
+            );
+          })}
       </nav>
 
       {/* User Profile Section */}
@@ -123,9 +170,11 @@ export default function Sidebar() {
             </p>
 
             <p className="text-xs text-slate-400">
-              {role && roleLabels[role]
-                ? roleLabels[role]
-                : "Role not assigned"}
+              {isLoading
+                ? "Loading..."
+                : role
+                  ? roleLabels[role]
+                  : "Role not assigned"}
             </p>
           </div>
         </div>
@@ -140,7 +189,6 @@ export default function Sidebar() {
         </button>
 
       </div>
-
     </aside>
   );
 }

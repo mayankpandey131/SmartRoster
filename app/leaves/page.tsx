@@ -2,7 +2,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useUser } from "@clerk/nextjs";
 
 type UserRole = "admin" | "pod_lead" | "employee";
 
@@ -59,10 +58,9 @@ function formatDate(date: string) {
 }
 
 export default function LeavesPage() {
-  // Get logged-in user's role from Clerk
-  const { user, isLoaded } = useUser();
-
-  const role = user?.publicMetadata?.role as UserRole | undefined;
+  // Role will now come from our database-based API
+  const [role, setRole] = useState<UserRole | null>(null);
+  const [isRoleLoading, setIsRoleLoading] = useState(true);
 
   const isAdmin = role === "admin";
   const isPodLead = role === "pod_lead";
@@ -87,6 +85,57 @@ export default function LeavesPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
+  // Fetch role from database
+  useEffect(() => {
+    let isMounted = true;
+
+    async function fetchRole() {
+      try {
+        const response = await fetch("/api/me/role", {
+          method: "GET",
+          cache: "no-store",
+          credentials: "include",
+        });
+
+        const result = await readApiResponse(response);
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.message || "Unable to fetch user role"
+          );
+        }
+
+        if (
+          isMounted &&
+          ["admin", "pod_lead", "employee"].includes(result.role)
+        ) {
+          setRole(result.role as UserRole);
+        }
+      } catch (err) {
+        console.error("Fetch role error:", err);
+
+        if (isMounted) {
+          setRole(null);
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to identify user role"
+          );
+        }
+      } finally {
+        if (isMounted) {
+          setIsRoleLoading(false);
+        }
+      }
+    }
+
+    fetchRole();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // Fetch employees and leave requests
   async function loadData() {
     try {
@@ -94,8 +143,12 @@ export default function LeavesPage() {
       setError("");
 
       const [employeeResponse, leaveResponse] = await Promise.all([
-        fetch("/api/employees"),
-        fetch("/api/leaves"),
+        fetch("/api/employees", {
+          cache: "no-store",
+        }),
+        fetch("/api/leaves", {
+          cache: "no-store",
+        }),
       ]);
 
       const employeeResult = await readApiResponse(employeeResponse);
@@ -125,19 +178,22 @@ export default function LeavesPage() {
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong"
+        err instanceof Error
+          ? err.message
+          : "Something went wrong"
       );
     } finally {
       setLoading(false);
     }
   }
 
+  // Load data after role has been identified
   useEffect(() => {
-    if (isLoaded && role) {
+    if (role) {
       loadData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, role]);
+  }, [role]);
 
   // Submit leave request
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -192,7 +248,9 @@ export default function LeavesPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong"
+        err instanceof Error
+          ? err.message
+          : "Something went wrong"
       );
     } finally {
       setSaving(false);
@@ -242,7 +300,9 @@ export default function LeavesPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong"
+        err instanceof Error
+          ? err.message
+          : "Something went wrong"
       );
     } finally {
       setActionId(null);
@@ -282,7 +342,9 @@ export default function LeavesPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Something went wrong"
+        err instanceof Error
+          ? err.message
+          : "Something went wrong"
       );
     } finally {
       setActionId(null);
@@ -314,8 +376,8 @@ export default function LeavesPage() {
     return "bg-yellow-100 text-yellow-700";
   }
 
-  // Wait until Clerk has loaded the user's role
-  if (!isLoaded) {
+  // Wait until database role is loaded
+  if (isRoleLoading) {
     return (
       <main className="min-h-screen bg-slate-100 p-10">
         <p className="text-lg text-slate-600">
@@ -332,10 +394,17 @@ export default function LeavesPage() {
           <h1 className="text-xl font-bold text-red-600">
             Access Denied
           </h1>
+
           <p className="mt-2 text-slate-600">
             Your account does not have a valid role.
             Please contact the administrator.
           </p>
+
+          {error && (
+            <p className="mt-3 text-sm text-red-600">
+              {error}
+            </p>
+          )}
         </div>
       </main>
     );
@@ -359,8 +428,8 @@ export default function LeavesPage() {
             {isAdmin
               ? "Manage company-wide employee leave requests and approvals."
               : isPodLead
-              ? "Manage leave requests and approvals for your pod."
-              : "View your leave requests and apply for leave."}
+                ? "Manage leave requests and approvals for your pod."
+                : "View your leave requests and apply for leave."}
           </p>
         </div>
 

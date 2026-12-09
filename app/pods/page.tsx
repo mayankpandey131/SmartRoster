@@ -56,6 +56,9 @@ export default function PodsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  // Selected pod for viewing team members
+  const [selectedPod, setSelectedPod] = useState<Pod | null>(null);
+
   // Fetch Pods and Employees
   async function fetchData() {
     try {
@@ -110,12 +113,19 @@ export default function PodsPage() {
     fetchData();
   }, []);
 
-  // Active employees belonging to the currently selected pod
+  // Employees eligible to become the Pod Lead
   const eligiblePodLeads = employees.filter(
     (employee) =>
       employee.status === "ACTIVE" &&
       employee.podId === editingId
   );
+
+  // Get employees belonging to selected pod
+  const selectedPodEmployees = selectedPod
+    ? employees.filter(
+        (employee) => employee.podId === selectedPod.id
+      )
+    : [];
 
   // Create or Update Pod
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -408,9 +418,19 @@ export default function PodsPage() {
                       </td>
 
                       <td className="p-4">
-                        <div className="flex gap-3">
+                        <div className="flex flex-wrap gap-2">
+
+                          {/* View Team Button */}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPod(pod)}
+                            className="rounded-md bg-green-50 px-3 py-2 text-green-700 hover:bg-green-100"
+                          >
+                            View Team
+                          </button>
 
                           <button
+                            type="button"
                             onClick={() => handleEdit(pod)}
                             className="rounded-md bg-blue-50 px-3 py-2 text-blue-700 hover:bg-blue-100"
                           >
@@ -418,6 +438,7 @@ export default function PodsPage() {
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => handleDelete(pod.id)}
                             className="rounded-md bg-red-50 px-3 py-2 text-red-700 hover:bg-red-100"
                           >
@@ -436,6 +457,159 @@ export default function PodsPage() {
           )}
 
         </section>
+
+        {/* View Team Modal */}
+        {selectedPod && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            onClick={() => setSelectedPod(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="team-modal-title"
+              className="w-full max-w-4xl max-h-[85vh] overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+
+              {/* Modal Header */}
+              <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+
+                <div>
+                  <h2
+                    id="team-modal-title"
+                    className="text-2xl font-bold text-slate-900"
+                  >
+                    {selectedPod.name} - Team Members
+                  </h2>
+
+                  <p className="mt-2 text-sm text-slate-500">
+                    Pod Lead: {selectedPod.podLead?.fullName || "Not Assigned"}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedPod(null)}
+                  className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
+                >
+                  Close
+                </button>
+
+              </div>
+
+              {/* Team Statistics */}
+              <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+
+                <div className="rounded-lg bg-blue-50 p-4">
+                  <p className="text-sm text-blue-700">
+                    Total Employees
+                  </p>
+                  <p className="mt-2 text-2xl font-bold text-blue-900">
+                    {selectedPodEmployees.length}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-green-50 p-4">
+                  <p className="text-sm text-green-700">
+                    Active Employees
+                  </p>
+                  <p className="mt-2 text-2xl font-bold text-green-900">
+                    {selectedPodEmployees.filter(
+                      (employee) => employee.status === "ACTIVE"
+                    ).length}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-red-50 p-4">
+                  <p className="text-sm text-red-700">
+                    Inactive Employees
+                  </p>
+                  <p className="mt-2 text-2xl font-bold text-red-900">
+                    {selectedPodEmployees.filter(
+                      (employee) => employee.status === "INACTIVE"
+                    ).length}
+                  </p>
+                </div>
+
+              </div>
+
+              {/* Employee Table */}
+              <div className="overflow-x-auto rounded-lg border">
+
+                <table className="w-full text-left text-sm">
+
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="p-4">Employee Name</th>
+                      <th className="p-4">Employee Code</th>
+                      <th className="p-4">Email</th>
+                      <th className="p-4">Status</th>
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y">
+
+                    {selectedPodEmployees.map((employee) => (
+                      <tr key={employee.id} className="hover:bg-slate-50">
+
+                        <td className="p-4 font-medium text-slate-900">
+                          {employee.fullName}
+                        </td>
+
+                        <td className="p-4 text-slate-600">
+                          {employee.employeeCode}
+                        </td>
+
+                        <td className="p-4 text-slate-600">
+                          {employee.email}
+                        </td>
+
+                        <td className="p-4">
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                              employee.status === "ACTIVE"
+                                ? "bg-green-100 text-green-700"
+                                : "bg-red-100 text-red-700"
+                            }`}
+                          >
+                            {employee.status}
+                          </span>
+                        </td>
+
+                      </tr>
+                    ))}
+
+                    {selectedPodEmployees.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={4}
+                          className="p-8 text-center text-slate-500"
+                        >
+                          No employees assigned to this pod.
+                        </td>
+                      </tr>
+                    )}
+
+                  </tbody>
+
+                </table>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="mt-6 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPod(null)}
+                  className="rounded-lg bg-slate-900 px-6 py-3 font-medium text-white hover:bg-slate-700"
+                >
+                  Close
+                </button>
+              </div>
+
+            </div>
+          </div>
+        )}
 
       </div>
     </main>
